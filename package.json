@@ -1,0 +1,9 @@
+{
+  "name": "huss-window",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python launch.py",
+    "test": "node test/detect.test.js"
+  }
+}

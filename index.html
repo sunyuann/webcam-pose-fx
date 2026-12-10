@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Camera</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='28' fill='none' stroke='white' stroke-width='8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=10" />
+</head>
+<body>
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="boxes"></canvas>
+    <div id="fx"></div>
+    <p id="hint" hidden>Pump your fists</p>
+    <button type="button" id="sound" class="sound" hidden aria-pressed="false" aria-label="Sound on">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a4.5 4.5 0 0 0-2.5-4.03v8.06A4.5 4.5 0 0 0 15.5 12zM17 5.2v1.7a7 7 0 0 1 0 10.2v1.7a9 9 0 0 0 0-13.6z"/>
+      </svg>
+    </button>
+    <div id="gate">
+      <button type="button" id="start">Allow camera</button>
+      <p id="status"></p>
+    </div>
+  </div>
+  <script type="module" src="./main.js?v=13"></script>
+</body>
+</html>
