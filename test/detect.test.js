@@ -101,10 +101,51 @@ function pumpPose(t) {
   return lm;
 }
 
+function altPose(t) {
+  const lm = base();
+  const s = Math.sin((t / 1000) * Math.PI * 2 * 3.2);
+  lm[15] = { x: 0.4, y: 0.55 + s * 0.11, visibility: 1 };
+  lm[16] = { x: 0.6, y: 0.55 - s * 0.11, visibility: 1 };
+  return lm;
+}
+
 {
-  const { hits, last } = run(createDetector(), frames(1400, 33, pumpPose));
-  assert(hits.length >= 1 && hits.every((hit) => hit.id === "huss"), "fist pumps are huss", JSON.stringify({ hits, debug: last.debug }));
-  assert(hits[0].t < 250, "the first huss shows on the first pump", JSON.stringify(hits[0]));
+  const { hits, last } = run(createDetector(), frames(1400, 33, altPose));
+  assert(hits.length >= 6 && hits.every((hit) => hit.id === "huss"), "each hand swap is another huss", JSON.stringify({ hits, debug: last.debug }));
+  assert(hits[0].t < 200, "the first huss shows on the first swap", JSON.stringify(hits[0]));
+}
+
+{
+  const { hits } = run(createDetector(), frames(1400, 33, pumpPose));
+  assert(!hits.some((hit) => hit.id === "huss"), "both hands moving the same way is not huss", JSON.stringify(hits));
+}
+
+function smallSwap(t) {
+  const lm = base();
+  const s = Math.sin((t / 1000) * Math.PI * 2 * 2.2) * 0.05;
+  lm[13] = { ...lm[13], y: lm[13].y + s };
+  lm[14] = { ...lm[14], y: lm[14].y - s };
+  lm[15] = { ...lm[15], y: lm[15].y + s };
+  lm[16] = { ...lm[16], y: lm[16].y - s };
+  return lm;
+}
+
+{
+  const { hits } = run(createDetector(), frames(1600, 33, smallSwap, { aspect: 16 / 9 }));
+  assert(hits.some((hit) => hit.id === "huss"), "a smaller hand swap still counts", JSON.stringify(hits));
+}
+
+function oppJitter(t) {
+  const lm = base();
+  const j = Math.sin((t / 1000) * Math.PI * 2 * 5) * 0.01;
+  lm[15] = { ...lm[15], y: lm[15].y + j };
+  lm[16] = { ...lm[16], y: lm[16].y - j };
+  return lm;
+}
+
+{
+  const { hits } = run(createDetector(), frames(1600, 33, oppJitter, { aspect: 16 / 9 }));
+  assert(!hits.some((hit) => hit.id === "huss"), "tiny opposite jitter is not huss", JSON.stringify(hits));
 }
 
 function rightHandOnly(t) {
@@ -133,8 +174,35 @@ function jitterPose(t) {
   assert(hits.length === 0, "tiny motion is not huss", JSON.stringify(hits));
 }
 
+function swayPose(t) {
+  const lm = base();
+  const y = Math.sin((t / 1000) * Math.PI * 2 * 1.4) * 0.1;
+  for (const index of [0, 11, 12, 13, 14, 15, 16, 23, 24]) {
+    lm[index] = { ...lm[index], y: lm[index].y + y };
+  }
+  return lm;
+}
+
 {
-  const { hits, last } = run(createDetector(), frames(1800, 200, pumpPose));
+  const { hits } = run(createDetector(), frames(1600, 33, swayPose, { aspect: 16 / 9 }));
+  assert(!hits.some((hit) => hit.id === "huss"), "the whole body bobbing is not huss", JSON.stringify(hits));
+}
+
+function altWithBounce(t) {
+  const lm = altPose(t);
+  const y = Math.sin((t / 1000) * Math.PI * 2 * 3.2) * 0.03;
+  lm[11] = { ...lm[11], y: lm[11].y + y };
+  lm[12] = { ...lm[12], y: lm[12].y + y };
+  return lm;
+}
+
+{
+  const { hits } = run(createDetector(), frames(1400, 33, altWithBounce, { aspect: 16 / 9 }));
+  assert(hits.some((hit) => hit.id === "huss"), "a swap still counts when the shoulders bounce", JSON.stringify(hits));
+}
+
+{
+  const { hits, last } = run(createDetector(), frames(1800, 200, altPose));
   assert(hits.some((hit) => hit.id === "huss"), "a slow camera still catches huss", JSON.stringify(last.debug));
 }
 
@@ -144,7 +212,7 @@ function jitterPose(t) {
 }
 
 {
-  const { hits, last } = run(createDetector(), frames(1400, 33, pumpPose, { aspect: 16 / 9 }));
+  const { hits, last } = run(createDetector(), frames(1400, 33, altPose, { aspect: 16 / 9 }));
   assert(hits.some((hit) => hit.id === "huss"), "huss still lands on a widescreen camera", JSON.stringify(last.debug));
 }
 
@@ -153,8 +221,6 @@ function runPose(t) {
   const s = Math.sin((t / 1000) * Math.PI * 2 * 3.2);
   lm[25] = { ...lm[25], y: 0.82 + s * 0.09 };
   lm[26] = { ...lm[26], y: 0.82 - s * 0.09 };
-  lm[15] = { ...lm[15], y: 0.62 + s * 0.05 };
-  lm[16] = { ...lm[16], y: 0.62 - s * 0.05 };
   return lm;
 }
 
@@ -165,7 +231,7 @@ function runPose(t) {
 
 {
   const det = createDetector();
-  const steps = frames(1400, 33, pumpPose);
+  const steps = frames(1400, 33, altPose);
   let armed = false;
   const hits = [];
   let last = null;

@@ -4,8 +4,8 @@ import {
   HandLandmarker,
   PoseLandmarker,
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0";
-import { createDetector } from "./detect.js?v=13";
-import { createSfx, flankSlots, playHuss } from "./effects.js?v=13";
+import { createDetector } from "./detect.js?v=18";
+import { createSfx, flankSlots, playHuss } from "./effects.js?v=15";
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
 const POSE_URL =
@@ -33,7 +33,8 @@ const boxCtx = boxes.getContext("2d");
 const sfx = createSfx();
 const detector = createDetector();
 const sense = document.createElement("canvas");
-const senseCtx = sense.getContext("2d", { alpha: false });
+const senseCtx = sense.getContext("2d", { alpha: false, desynchronized: true });
+const SENSE_W = 384;
 let senseSize = null;
 
 let stream = null;
@@ -55,6 +56,9 @@ let lastFaceAt = 0;
 let shownHands = null;
 let shownFace = null;
 let handHoldUntil = 0;
+let lastHandAt = 0;
+let detectSamples = 0;
+let detectWindowAt = 0;
 
 function frameRect() {
   const vw = video.videoWidth;
@@ -271,11 +275,11 @@ function senseFrame() {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   if (!vw || !vh) return video;
-  if (vw <= 640) {
+  if (vw <= SENSE_W) {
     senseSize = { w: vw, h: vh };
     return video;
   }
-  const w = 640;
+  const w = SENSE_W;
   const h = Math.max(1, Math.round((vh * w) / vw));
   if (sense.width !== w || sense.height !== h) {
     sense.width = w;
@@ -296,10 +300,38 @@ function detectSafe(model, ts, source) {
   }
 }
 
-function loop() {
+function noteDetectRate() {
+  detectSamples += 1;
+  const now = performance.now();
+  if (!detectWindowAt) detectWindowAt = now;
+  const span = now - detectWindowAt;
+  if (span < 1000) return;
+  const hz = Math.round((detectSamples * 1000) / span);
+  detectSamples = 0;
+  detectWindowAt = now;
+  const settings = video.srcObject?.getVideoTracks?.()[0]?.getSettings?.() || {};
+  const size = settings.width && settings.height ? `${settings.width}×${settings.height} · ` : "";
+  document.title = `Camera ${size}${hz} fps`;
+}
+
+function scheduleFrame() {
   if (!running) return;
-  requestAnimationFrame(loop);
-  if (video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  if (typeof video.requestVideoFrameCallback === "function") {
+    video.requestVideoFrameCallback(() => {
+      step();
+      scheduleFrame();
+    });
+    return;
+  }
+  requestAnimationFrame(() => {
+    if (video.readyState >= 2 && video.currentTime !== lastVideoTime) step();
+    scheduleFrame();
+  });
+}
+
+function step() {
+  if (!running || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
   if (!pose || rebuilding) return;
 
@@ -327,15 +359,16 @@ function loop() {
   }
 
   const landmarks = poseResult?.landmarks?.[0] ?? null;
-  // Hands track from the previous frame, so they have to run every frame or the box drops out.
-  // The face box can stay slower. Both run on the small copy, not the full HD frame.
-  if (wantBoxes && hands) {
+  // Pose is the Huss signal, so it stays on every camera frame.
+  // Hand boxes are a debug overlay and only sample often enough to stay visible.
+  const now = performance.now();
+  if (wantBoxes && hands && now - lastHandAt > 90) {
+    lastHandAt = now;
     const next = detectSafe(hands, ts, frame);
     const found = next?.landmarks?.some((hand) => hand?.length);
-    const now = performance.now();
     if (found) {
       shownHands = next;
-      handHoldUntil = now + 120;
+      handHoldUntil = now + 200;
     } else if (now > handHoldUntil) {
       shownHands = next;
     }
@@ -352,6 +385,7 @@ function loop() {
     paint([]);
   }
 
+  noteDetectRate();
   const result = detector.update(landmarks, null, ts, {
     aspect: video.videoWidth / Math.max(1, video.videoHeight),
     strictness: 1,
@@ -359,7 +393,7 @@ function loop() {
 
   if (!cheered) {
     hint.hidden = false;
-    hint.textContent = result.debug?.person ? "Pump your fists" : "Step into frame";
+    hint.textContent = result.debug?.person ? "One up, one down" : "Step into frame";
   }
 
   if (result.trigger !== "huss") return;
@@ -375,20 +409,61 @@ async function openStream() {
       facingMode: "user",
       width: { ideal: 1920 },
       height: { ideal: 1080 },
+      frameRate: { ideal: 60 },
     },
   });
   const track = stream.getVideoTracks()[0];
   const caps = track?.getCapabilities?.() || {};
   const maxW = caps.width?.max || 0;
   const maxH = caps.height?.max || 0;
+  const maxFps = caps.frameRate?.max || 30;
+  const fps = Math.min(60, maxFps);
+  const currentFps = () => track.getSettings?.().frameRate || 0;
   if (maxW >= 1920 && maxH >= 1080) {
     try {
-      await track.applyConstraints({ width: { exact: 1920 }, height: { exact: 1080 } });
+      await track.applyConstraints({
+        width: { exact: 1920 },
+        height: { exact: 1080 },
+        frameRate: { ideal: fps },
+      });
     } catch {
       try {
-        await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 } });
+        await track.applyConstraints({
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: fps },
+        });
       } catch {
         /* the camera stays on the mode it already opened */
+      }
+    }
+  } else {
+    try {
+      await track.applyConstraints({ frameRate: { ideal: fps } });
+    } catch {
+      /* the camera stays on the mode it already opened */
+    }
+  }
+  // 1080p is often capped at 30. If the camera can do 60, take that mode.
+  if (currentFps() < 45 && maxFps >= 50) {
+    try {
+      await track.applyConstraints({
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 60 },
+      });
+    } catch {
+      /* keep the sharper mode */
+    }
+    if (currentFps() < 45 && maxW >= 1920 && maxH >= 1080) {
+      try {
+        await track.applyConstraints({
+          width: { exact: 1920 },
+          height: { exact: 1080 },
+          frameRate: { ideal: 30 },
+        });
+      } catch {
+        /* keep whichever mode stuck */
       }
     }
   }
@@ -446,7 +521,9 @@ async function startCamera() {
   stage.classList.add("is-live");
   soundBtn.hidden = false;
   hint.hidden = false;
-  loop();
+  detectSamples = 0;
+  detectWindowAt = 0;
+  scheduleFrame();
 }
 
 function stopCamera() {

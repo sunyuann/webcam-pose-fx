@@ -61,7 +61,9 @@ def main():
     exe = browser()
     if exe is None:
         raise SystemExit("Install Edge or Chrome to open the camera.")
-    query = "?boxes=1" if args.boxes else ""
+    query = f"?v={int(time.time())}"
+    if args.boxes:
+        query += "&boxes=1"
     subprocess.Popen(
         [
             str(exe),

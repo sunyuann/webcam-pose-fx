@@ -1,6 +1,6 @@
 // Live pose checks for a handful of moves a webcam can actually tell apart.
-// Huss is the sprint from the "in this town" dance: both fists pumping,
-// or knees alternating like a run in place.
+// Huss is the alternating fist pump: one hand up while the other is down,
+// then they swap. Each swap is another HUSS, with no limit.
 
 const ORDER = ["huss", "dab", "jump", "heart", "peace", "lockedin", "wave", "handsup"];
 
@@ -216,11 +216,13 @@ export function createDetector() {
   const cool = Object.create(null);
   const sticky = { huss: false, wave: false };
   let misses = 0;
-  let hussOrigin = null;
   let hussDir = 0;
   let hussBeats = 0;
   let hussLast = 0;
   let hussRecentUntil = 0;
+  let smoothL = null;
+  let smoothR = null;
+  let smoothAt = 0;
 
   function ready(id, on, now, strictness) {
     if (!on) {
@@ -243,46 +245,90 @@ export function createDetector() {
     }
     sticky.huss = false;
     sticky.wave = false;
-    hussOrigin = null;
     hussDir = 0;
     hussBeats = 0;
     hussLast = 0;
     hussRecentUntil = 0;
+    smoothL = null;
+    smoothR = null;
+    smoothAt = 0;
   }
 
-  // One shout per stroke, and only when both fists travel together.
-  // The first stroke fires as soon as it happens, not after a run of pumps.
-  function hussBeat(lm, scale, now, strictness) {
-    const seen = (point) => point && point.visibility >= 0.25;
-    if (!seen(lm[15]) || !seen(lm[16]) || !seen(lm[11]) || !seen(lm[12])) {
-      if (!hussOrigin || now - hussOrigin.t > 220) {
-        hussOrigin = null;
-        hussDir = 0;
+  // Wrist plus elbow. The wrist alone jumps around during a fast swap.
+  function armY(lm, wrist, elbow) {
+    const w = lm[wrist];
+    const e = lm[elbow];
+    const wv = w?.visibility ?? 0;
+    const ev = e?.visibility ?? 0;
+    if (wv >= 0.2 && ev >= 0.2) return w.y * 0.72 + e.y * 0.28;
+    if (wv >= 0.1) return w.y;
+    if (ev >= 0.1) return e.y;
+    return null;
+  }
+
+  function rememberArms(lm, now) {
+    const rawL = armY(lm, 15, 13);
+    const rawR = armY(lm, 16, 14);
+    if (rawL == null || rawR == null) {
+      if (now - smoothAt > 240) {
+        smoothL = null;
+        smoothR = null;
       }
+      return;
+    }
+    smoothL = smoothL == null ? rawL : smoothL * 0.3 + rawL * 0.7;
+    smoothR = smoothR == null ? rawR : smoothR * 0.3 + rawR * 0.7;
+    smoothAt = now;
+  }
+
+  function armThen(now, wantAge) {
+    let best = null;
+    let bestDist = Infinity;
+    const maxAge = wantAge + 100;
+    for (let i = hist.length - 2; i >= 0; i--) {
+      const sample = hist[i];
+      const age = now - sample.t;
+      if (age < 60) continue;
+      if (age > maxAge) break;
+      if (sample.ayL == null || sample.ayR == null) continue;
+      const dist = Math.abs(age - wantAge);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = sample;
+      }
+    }
+    return best;
+  }
+
+  // One HUSS each time the hands swap: one forearm up, the other down.
+  // A short window catches a snap. A longer one catches a slower raise.
+  // It keeps going for as long as the swaps do.
+  function hussBeat(scale, now, strictness) {
+    const cur = hist[hist.length - 1];
+    if (!cur || cur.ayL == null || cur.ayR == null) {
+      if (!hussLast || now - hussLast > 700) hussDir = 0;
       return null;
     }
-    const l = lm[15].y - lm[11].y;
-    const r = lm[16].y - lm[12].y;
-    const lx = lm[15].x - lm[11].x;
-    const rx = lm[16].x - lm[12].x;
-    if (!hussOrigin || now - hussOrigin.t > 420) {
-      hussOrigin = { l, r, lx, rx, t: now };
-      return null;
+    const minAmp = Math.min(0.04, Math.max(0.026, scale * 0.04)) * strictness;
+    let dL = 0;
+    let dR = 0;
+    let found = false;
+    for (const age of [130, 260, 420]) {
+      const prev = armThen(now, age);
+      if (!prev) continue;
+      const left = cur.ayL - prev.ayL;
+      const right = cur.ayR - prev.ayR;
+      if (left * right < 0 && Math.abs(left) >= minAmp && Math.abs(right) >= minAmp) {
+        dL = left;
+        dR = right;
+        found = true;
+        break;
+      }
     }
-    const dL = l - hussOrigin.l;
-    const dR = r - hussOrigin.r;
-    const minAmp = scale * 0.2 * strictness;
-    const a = Math.abs(dL);
-    const b = Math.abs(dR);
-    const smaller = Math.min(a, b);
-    const larger = Math.max(a, b);
-    const together = dL * dR > 0 && smaller >= minAmp && smaller >= larger * 0.6;
-    const vertical = a > Math.abs(lx - hussOrigin.lx) && b > Math.abs(rx - hussOrigin.rx);
-    if (!together || !vertical) return null;
+    if (!found) return null;
     const sign = dL > 0 ? 1 : -1;
     if (sign === hussDir) return null;
     hussDir = sign;
-    hussOrigin = { l, r, lx, rx, t: now };
     if (now - hussLast > 900) hussBeats = 0;
     const beat = hussBeats % 3;
     hussBeats += 1;
@@ -331,12 +377,15 @@ export function createDetector() {
       const seen = (point) => point.visibility >= 0.35;
       const hips = lm[23].visibility >= 0.35 && lm[24].visibility >= 0.35;
       const knees = hips && seen(lm[25]) && seen(lm[26]);
+      rememberArms(lm, now);
       hist.push({
         t: now,
         lwx: seen(lm[15]) ? lm[15].x : null,
         lwy: seen(lm[15]) ? lm[15].y : null,
         rwx: seen(lm[16]) ? lm[16].x : null,
         rwy: seen(lm[16]) ? lm[16].y : null,
+        ayL: smoothL,
+        ayR: smoothR,
         knee: knees ? lm[25].y - lm[26].y : null,
         sy: (lm[11].y + lm[12].y) / 2,
         lsy: lm[11].y,
@@ -359,7 +408,7 @@ export function createDetector() {
       const xR = countReversals(windowValues(hist, now, hussMs, "rwx"), minX);
       const knee = countReversals(windowValues(hist, now, hussMs, "knee"), minK);
       const count = needCount(strictness, rateHz(hist, now));
-      const beat = hussBeat(lm, scale, now, strictness);
+      const beat = hussBeat(scale, now, strictness);
       sticky.huss = now < hussRecentUntil;
 
       const dab = bestDab(lm, scale);
@@ -458,7 +507,7 @@ export function createDetector() {
       }
       if (winner) {
         latched[winner] = true;
-        cool[winner] = now + (winner === "huss" ? 90 : COOLDOWN_MS);
+        cool[winner] = now + (winner === "huss" ? 0 : COOLDOWN_MS);
       }
 
       let closest = null;
