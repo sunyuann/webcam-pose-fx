@@ -1,5 +1,6 @@
 {
-  "name": "huss-window",
+  "name": "webcam-pose-fx",
+  "description": "Local webcam that reads pose landmarks and fires an overlay when both hands pump together.",
   "private": true,
   "type": "module",
   "scripts": {
